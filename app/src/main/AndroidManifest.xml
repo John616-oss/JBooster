@@ -11,9 +11,11 @@
     <!-- Special/Runtime permissions requested transparently only when user enables the feature -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <!-- Least-privilege query filter to detect installed games and launchable apps -->
+    <!-- Least-privilege query filter to detect installed games, launchable apps, and Shizuku -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -280,6 +280,7 @@ fun SettingsScreen(
           SpecRow("Total Cache Swept", formatBytes(prefs.totalCacheSweptBytes))
           SpecRow("Max Display Refresh", "${snap.maxSupportedRefreshRateHz.toInt()} Hz")
           SpecRow("Vulkan Support", snap.gpuInfo.vulkanVersion)
+          SpecRow("Shizuku Engine", state.shizukuStatus.statusLabel)
           SpecRow("Root Access", state.rootHardware.rootStatusLabel)
         }
       }

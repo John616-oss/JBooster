@@ -22,11 +22,14 @@ import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -94,6 +97,9 @@ fun OptimizeScreen(
   onSetAutoCleanup: (Int) -> Unit,
   onSelectGamingProfile: (GamingProfile) -> Unit,
   onOpenShortcut: (SystemShortcut) -> Unit,
+  onRequestShizukuPermission: () -> Unit,
+  onRefreshShizuku: () -> Unit,
+  onResetWhitelistDefaults: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var activeTab by remember { mutableIntStateOf(0) }
@@ -153,6 +159,9 @@ fun OptimizeScreen(
         onTrimSingleApp = onTrimSingleApp,
         onRestoreNormalBg = onRestoreNormalBg,
         onSetAutoCleanup = onSetAutoCleanup,
+        onRequestShizukuPermission = onRequestShizukuPermission,
+        onRefreshShizuku = onRefreshShizuku,
+        onResetWhitelistDefaults = onResetWhitelistDefaults,
       )
       OptimizeSubTab.TWEAKS -> TweaksCenterTab(
         state = state,
@@ -574,9 +583,14 @@ private fun RamAndBackgroundTab(
   onTrimSingleApp: (String, String) -> Unit,
   onRestoreNormalBg: () -> Unit,
   onSetAutoCleanup: (Int) -> Unit,
+  onRequestShizukuPermission: () -> Unit,
+  onRefreshShizuku: () -> Unit,
+  onResetWhitelistDefaults: () -> Unit,
 ) {
   val snap = state.snapshot
   val prefs = state.preferences
+  val shizuku = state.shizukuStatus
+  val protectedSet = state.whitelistedPackages + prefs.excludedPackages
   val userApps = state.installedApps.filter { !it.isSystemApp }.take(30)
 
   LazyColumn(
@@ -584,6 +598,76 @@ private fun RamAndBackgroundTab(
     contentPadding = PaddingValues(18.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    item {
+      val badgeColor = if (shizuku.isReady) StatusNeonOptimal else StatusThermalWarm
+      OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Filled.Shield, contentDescription = null, tint = badgeColor)
+              Text("Shizuku Force-Stop Engine", style = MaterialTheme.typography.titleLarge)
+            }
+            IconButton(
+              onClick = onRefreshShizuku,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("refresh_shizuku_button"),
+            ) {
+              Icon(Icons.Filled.Refresh, contentDescription = "Refresh Shizuku status")
+            }
+          }
+
+          SpecRow("Service Status", shizuku.statusLabel)
+          SpecRow(
+            "Stop Mode",
+            if (shizuku.isReady) "am force-stop (Non-Root)" else "ActivityManager Fallback",
+          )
+          Text(
+            text = if (shizuku.isReady) {
+              "Shizuku permission granted. Background apps not in your whitelist can be cleanly force-stopped without Root."
+            } else {
+              "When Shizuku is running and authorized, Ultra Game Booster upgrades from background process trimming to real non-root force-stop."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          if (!shizuku.isReady) {
+            FilledTonalButton(
+              onClick = onRequestShizukuPermission,
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("request_shizuku_button"),
+            ) {
+              Text(
+                when {
+                  shizuku.isBinderAlive -> "Grant Shizuku Permission"
+                  shizuku.isInstalled -> "Open Shizuku to Start Service"
+                  else -> "Check Shizuku (Fallback Active)"
+                }
+              )
+            }
+          }
+        }
+      }
+    }
+
     item {
       OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -630,7 +714,7 @@ private fun RamAndBackgroundTab(
               .height(48.dp)
               .testTag("trim_memory_button"),
           ) {
-            Text("Memory Trim Now")
+            Text(if (shizuku.isReady) "Force-Stop & Trim Now" else "Memory Trim Now")
           }
 
           Text("Automatic Cleanup Interval", style = MaterialTheme.typography.labelMedium)
@@ -701,14 +785,24 @@ private fun RamAndBackgroundTab(
     }
 
     item {
-      Text(
-        text = "Manage User Apps (Uncheck to Trim, Check to Protect)",
-        style = MaterialTheme.typography.titleMedium,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "App Whitelist (Checked = Protected)",
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onResetWhitelistDefaults) {
+          Text("Reset Defaults")
+        }
+      }
     }
 
     items(userApps, key = { it.packageName }) { app ->
-      val isProtected = app.packageName in prefs.excludedPackages
+      val isProtected = app.packageName in protectedSet
       OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -727,18 +821,32 @@ private fun RamAndBackgroundTab(
           Column(modifier = Modifier.weight(1f)) {
             Text(app.appName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             Text(
-              text = if (app.isRunningBackground) "Running · ${app.packageName}" else app.packageName,
+              text = when {
+                isProtected -> "Whitelisted · ${app.packageName}"
+                app.isRunningBackground -> "Running · ${app.packageName}"
+                else -> app.packageName
+              },
               style = MaterialTheme.typography.labelSmall,
-              color = if (app.isRunningBackground) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
+              color = when {
+                isProtected -> StatusNeonOptimal
+                app.isRunningBackground -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
               maxLines = 1,
             )
           }
           FilledTonalButton(
             onClick = { onTrimSingleApp(app.packageName, app.appName) },
+            enabled = !isProtected,
             modifier = Modifier.height(40.dp),
           ) {
-            Text("Trim")
+            Text(
+              when {
+                isProtected -> "Safe"
+                shizuku.isReady -> "Force Stop"
+                else -> "Trim"
+              }
+            )
           }
         }
       }

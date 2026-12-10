@@ -286,6 +286,9 @@ fun UltraGameBoosterApp(
                 onSetAutoCleanup = viewModel::setAutoCleanupMinutes,
                 onSelectGamingProfile = viewModel::selectGamingProfile,
                 onOpenShortcut = viewModel::openSystemShortcut,
+                onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                onRefreshShizuku = viewModel::refreshShizukuStatus,
+                onResetWhitelistDefaults = viewModel::resetWhitelistDefaults,
               )
             }
             composable(BoosterDestination.ROOT_TURBO.route) {

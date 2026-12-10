@@ -24,6 +24,10 @@ import com.example.model.InstalledAppEntry
 import com.example.model.RootHardwareInfo
 import com.example.model.SystemShortcut
 import com.example.overlay.FpsOverlayService
+import com.example.shizuku.BoostWhitelistManager
+import com.example.shizuku.ForceStopMethod
+import com.example.shizuku.ShizukuBoostManager
+import com.example.shizuku.ShizukuStatus
 import com.example.ui.components.formatBytes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +41,8 @@ data class OptimizerUiState(
   val snapshot: DeviceSnapshot = DeviceSnapshot(),
   val preferences: BoosterPreferences = BoosterPreferences(),
   val rootHardware: RootHardwareInfo = RootHardwareInfo(),
+  val shizukuStatus: ShizukuStatus = ShizukuStatus(),
+  val whitelistedPackages: Set<String> = emptySet(),
   val rootBusy: Boolean = false,
   val boostPhase: BoostPhase = BoostPhase.Idle,
   val gameProfiles: List<GameProfileEntity> = emptyList(),
@@ -58,6 +64,8 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
   private val telemetryRepo = DeviceTelemetryRepository(application)
   private val prefsRepo = PreferencesRepository(application)
   private val rootManager = RootShellManager()
+  private val whitelistManager = BoostWhitelistManager(application)
+  private val shizukuManager = ShizukuBoostManager(application, whitelistManager)
   private val gameRepo = GameRepository(
     GameBoosterDatabase.getInstance(application).gameProfileDao()
   )
@@ -66,17 +74,41 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
     OptimizerUiState(
       canDrawOverlays = Settings.canDrawOverlays(application),
       hasNotificationPermission = AlertNotificationHelper.hasNotificationPermission(application),
+      shizukuStatus = shizukuManager.status.value,
     )
   )
   val uiState: StateFlow<OptimizerUiState> = _uiState.asStateFlow()
 
   init {
     AlertNotificationHelper.ensureChannel(application)
+    shizukuManager.startListening()
+    viewModelScope.launch {
+      whitelistManager.ensureDefaultsInitialized()
+    }
     observePreferences()
+    observeShizukuAndWhitelist()
     observeGameProfiles()
     refreshAll()
     startTelemetryTicker()
     startSessionTimerLoop()
+  }
+
+  override fun onCleared() {
+    shizukuManager.stopListening()
+    super.onCleared()
+  }
+
+  private fun observeShizukuAndWhitelist() {
+    viewModelScope.launch {
+      shizukuManager.status.collect { status ->
+        _uiState.update { it.copy(shizukuStatus = status) }
+      }
+    }
+    viewModelScope.launch {
+      whitelistManager.whitelistFlow.collect { pkgs ->
+        _uiState.update { it.copy(whitelistedPackages = pkgs) }
+      }
+    }
   }
 
   private fun observePreferences() {
@@ -196,15 +228,24 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
       delay(220L)
 
       // Step 4: Apply compatible optimization settings
-      _uiState.update { it.copy(boostPhase = BoostPhase.Running(4, "Sweeping shader/app cache & trimming background RAM…")) }
+      _uiState.update { it.copy(boostPhase = BoostPhase.Running(4, "Sweeping shader/app cache & stopping background apps…")) }
       val prefs = _uiState.value.preferences
+      val protectedPkgs = prefs.excludedPackages + _uiState.value.whitelistedPackages
       val cacheSwept = telemetryRepo.sweepAppCaches()
-      val (ramFreed, _, trimmedCount) = telemetryRepo.trimMemoryAndBackgroundApps(
-        excludedPackages = prefs.excludedPackages,
+      val trimSummary = telemetryRepo.trimMemoryWithShizuku(
+        excludedPackages = protectedPkgs,
         limitMode = prefs.backgroundLimitMode,
         customLimit = prefs.customBackgroundLimit,
+        shizukuManager = shizukuManager,
       )
-      logs.add("4. Swept ${formatBytes(cacheSwept)} cache · Trimmed $trimmedCount background apps")
+      val ramFreed = trimSummary.ramFreedBytes
+      val trimmedCount = trimSummary.trimmedCount
+      val stopEngine = if (trimSummary.shizukuForceStoppedCount > 0) {
+        "Shizuku force-stopped ${trimSummary.shizukuForceStoppedCount} apps (${trimmedCount} total)"
+      } else {
+        "Trimmed $trimmedCount background apps (ActivityManager)"
+      }
+      logs.add("4. Swept ${formatBytes(cacheSwept)} cache · $stopEngine")
 
       var rootApplied = false
       if (rootInfo.isRooted) {
@@ -390,23 +431,68 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
-  // RAM & Background Limiter
+  // RAM & Background Limiter + Shizuku Non-Root Force Stop
+  fun requestShizukuPermission() {
+    val status = shizukuManager.refreshStatus()
+    when {
+      status.isReady -> {
+        shizukuManager.bindUserServiceIfReady()
+        _uiState.update { it.copy(snackbarMessage = "Shizuku permission already granted") }
+      }
+      status.isBinderAlive -> {
+        shizukuManager.requestShizukuPermission()
+      }
+      status.isInstalled -> {
+        val opened = shizukuManager.openShizukuApp()
+        _uiState.update {
+          it.copy(
+            snackbarMessage = if (opened) {
+              "Start the Shizuku service first, then return here."
+            } else {
+              "Please open the Shizuku app and start its service."
+            }
+          )
+        }
+      }
+      else -> {
+        _uiState.update {
+          it.copy(snackbarMessage = "Shizuku app not installed. Using standard ActivityManager fallback.")
+        }
+      }
+    }
+  }
+
+  fun refreshShizukuStatus() {
+    val updated = shizukuManager.refreshStatus()
+    if (updated.isReady) {
+      shizukuManager.bindUserServiceIfReady()
+    }
+    _uiState.update { it.copy(shizukuStatus = updated) }
+  }
+
   fun trimMemoryNow() {
     viewModelScope.launch {
       val prefs = _uiState.value.preferences
+      val protectedPkgs = prefs.excludedPackages + _uiState.value.whitelistedPackages
       val before = _uiState.value.snapshot.ramAvailableBytes
-      val (ramFreed, _, count) = telemetryRepo.trimMemoryAndBackgroundApps(
-        excludedPackages = prefs.excludedPackages,
+      val summary = telemetryRepo.trimMemoryWithShizuku(
+        excludedPackages = protectedPkgs,
         limitMode = prefs.backgroundLimitMode,
         customLimit = prefs.customBackgroundLimit,
+        shizukuManager = shizukuManager,
       )
       val updated = telemetryRepo.readSnapshot(liveFps = _uiState.value.liveFps)
-      val delta = (updated.ramAvailableBytes - before).coerceAtLeast(ramFreed)
+      val delta = (updated.ramAvailableBytes - before).coerceAtLeast(summary.ramFreedBytes)
       prefsRepo.recordBoostMetrics(System.currentTimeMillis(), delta, 0L)
+      val actionDesc = if (summary.shizukuForceStoppedCount > 0) {
+        "${summary.shizukuForceStoppedCount} force-stopped via Shizuku"
+      } else {
+        "${summary.trimmedCount} background apps paused"
+      }
       _uiState.update {
         it.copy(
           snapshot = updated,
-          snackbarMessage = "Memory trimmed · ${formatBytes(delta)} reclaimed · $count background apps paused",
+          snackbarMessage = "Memory trimmed · ${formatBytes(delta)} reclaimed · $actionDesc",
         )
       }
     }
@@ -414,12 +500,25 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun trimSingleApp(packageName: String, appName: String) {
     viewModelScope.launch {
-      val ok = telemetryRepo.trimSingleBackgroundPackage(packageName)
+      val res = shizukuManager.forceStopPackage(
+        packageName = packageName,
+        extraProtectedPackages = _uiState.value.preferences.excludedPackages,
+      )
       val updated = telemetryRepo.readSnapshot(liveFps = _uiState.value.liveFps)
+      val msg = when (res.method) {
+        ForceStopMethod.SHIZUKU_USER_SERVICE, ForceStopMethod.SHIZUKU_BINDER ->
+          "Force-stopped $appName via Shizuku"
+        ForceStopMethod.ACTIVITY_MANAGER_FALLBACK ->
+          "Trimmed $appName (ActivityManager fallback)"
+        ForceStopMethod.SKIPPED_WHITELIST ->
+          "$appName is protected in Whitelist"
+        ForceStopMethod.FAILED ->
+          "Unable to stop $appName"
+      }
       _uiState.update {
         it.copy(
           snapshot = updated,
-          snackbarMessage = if (ok) "Trimmed background process for $appName" else "Unable to trim $appName",
+          snackbarMessage = msg,
         )
       }
     }
@@ -427,7 +526,19 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun toggleExcludedPackage(packageName: String) {
     viewModelScope.launch {
-      prefsRepo.toggleExcludedPackage(packageName)
+      whitelistManager.togglePackage(packageName)
+      if (packageName in _uiState.value.preferences.excludedPackages) {
+        prefsRepo.toggleExcludedPackage(packageName)
+      }
+    }
+  }
+
+  fun resetWhitelistDefaults() {
+    viewModelScope.launch {
+      whitelistManager.resetToDefaults()
+      _uiState.update {
+        it.copy(snackbarMessage = "Whitelist reset (Discord, Messenger, WhatsApp protected)")
+      }
     }
   }
 
@@ -522,11 +633,16 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
       val apiMode = runCatching { GraphicsApiMode.valueOf(profile.graphicsApi) }
         .getOrDefault(_uiState.value.preferences.graphicsApiMode)
 
+      val protectedPkgs = _uiState.value.preferences.excludedPackages +
+        _uiState.value.whitelistedPackages +
+        profile.packageName
+
       telemetryRepo.sweepAppCaches()
-      telemetryRepo.trimMemoryAndBackgroundApps(
-        excludedPackages = _uiState.value.preferences.excludedPackages + profile.packageName,
+      telemetryRepo.trimMemoryWithShizuku(
+        excludedPackages = protectedPkgs,
         limitMode = bgMode,
         customLimit = _uiState.value.preferences.customBackgroundLimit,
+        shizukuManager = shizukuManager,
       )
       if (_uiState.value.rootHardware.isRooted && apiMode != GraphicsApiMode.AUTO) {
         val gfxRes = rootManager.applyGraphicsApiRoot(

@@ -31,10 +31,18 @@ import com.example.model.GpuInfo
 import com.example.model.InstalledAppEntry
 import com.example.model.NetworkInfo
 import com.example.model.SystemShortcut
+import com.example.shizuku.ShizukuBoostManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
+
+data class MemoryTrimSummary(
+  val ramFreedBytes: Long,
+  val afterAvailableBytes: Long,
+  val trimmedCount: Int,
+  val shizukuForceStoppedCount: Int = 0,
+)
 
 class DeviceTelemetryRepository(private val context: Context) {
 
@@ -389,9 +397,29 @@ class DeviceTelemetryRepository(private val context: Context) {
     excludedPackages: Set<String>,
     limitMode: BackgroundLimitMode,
     customLimit: Int,
-  ): Triple<Long, Long, Int> = withContext(Dispatchers.IO) {
+  ): Triple<Long, Long, Int> {
+    val summary = trimMemoryWithShizuku(
+      excludedPackages = excludedPackages,
+      limitMode = limitMode,
+      customLimit = customLimit,
+      shizukuManager = null,
+    )
+    return Triple(summary.ramFreedBytes, summary.afterAvailableBytes, summary.trimmedCount)
+  }
+
+  /**
+   * Trims non-essential user-selected background processes safely using Shizuku force-stop
+   * when available (falling back to ActivityManager.killBackgroundProcesses) and measures real RAM delta.
+   * Never touches essential system processes, launchers, or whitelisted packages.
+   */
+  suspend fun trimMemoryWithShizuku(
+    excludedPackages: Set<String>,
+    limitMode: BackgroundLimitMode,
+    customLimit: Int,
+    shizukuManager: ShizukuBoostManager?,
+  ): MemoryTrimSummary = withContext(Dispatchers.IO) {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-      ?: return@withContext Triple(0L, 0L, 0)
+      ?: return@withContext MemoryTrimSummary(0L, 0L, 0, 0)
 
     val beforeInfo = ActivityManager.MemoryInfo()
     am.getMemoryInfo(beforeInfo)
@@ -411,13 +439,20 @@ class DeviceTelemetryRepository(private val context: Context) {
     }
 
     var trimmedCount = 0
+    var shizukuStoppedCount = 0
     if (limitMode != BackgroundLimitMode.NO_LIMIT && candidates.size > maxKeep) {
-      val toTrim = candidates.drop(maxKeep)
-      for (app in toTrim) {
-        try {
-          am.killBackgroundProcesses(app.packageName)
-          trimmedCount++
-        } catch (_: SecurityException) {
+      val toTrim = candidates.drop(maxKeep).map { it.packageName }
+      if (shizukuManager != null) {
+        val batch = shizukuManager.forceStopPackages(toTrim, excludedPackages)
+        trimmedCount = batch.stoppedOrTrimmedTotal
+        shizukuStoppedCount = batch.forceStoppedViaShizuku
+      } else {
+        for (pkg in toTrim) {
+          try {
+            am.killBackgroundProcesses(pkg)
+            trimmedCount++
+          } catch (_: SecurityException) {
+          }
         }
       }
     }
@@ -428,9 +463,12 @@ class DeviceTelemetryRepository(private val context: Context) {
     val afterInfo = ActivityManager.MemoryInfo()
     am.getMemoryInfo(afterInfo)
     val ramFreed = (afterInfo.availMem - beforeInfo.availMem).coerceAtLeast(0L)
-    Triple(beforeInfo.availMem, afterInfo.availMem, trimmedCount).let {
-      Triple(ramFreed, afterInfo.availMem, trimmedCount)
-    }
+    MemoryTrimSummary(
+      ramFreedBytes = ramFreed,
+      afterAvailableBytes = afterInfo.availMem,
+      trimmedCount = trimmedCount,
+      shizukuForceStoppedCount = shizukuStoppedCount,
+    )
   }
 
   suspend fun trimSingleBackgroundPackage(packageName: String): Boolean = withContext(Dispatchers.IO) {
