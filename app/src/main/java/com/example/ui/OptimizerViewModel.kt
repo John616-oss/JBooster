@@ -18,6 +18,7 @@ import com.example.model.BoostReport
 import com.example.model.BoosterPreferences
 import com.example.model.DeviceSnapshot
 import com.example.model.GamingProfile
+import com.example.model.GraphicsApiMode
 import com.example.model.GraphicsProfile
 import com.example.model.InstalledAppEntry
 import com.example.model.RootHardwareInfo
@@ -211,6 +212,8 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
           profile = prefs.gamingProfile,
           requestedGovernor = null,
           currentBackup = prefs.rootBackup,
+          graphicsApi = prefs.graphicsApiMode,
+          vulkanSupported = preSnap.gpuInfo.vulkanSupported,
         )
         rootApplied = rootRes.success
         rootRes.backupState?.let { prefsRepo.saveRootBackup(it) }
@@ -221,7 +224,7 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
       // Step 5: Activate selected gaming profile
       _uiState.update { it.copy(boostPhase = BoostPhase.Running(5, "Activating ${prefs.gamingProfile.label} profile…")) }
       val targetFps = _uiState.value.effectiveTargetFps.coerceAtMost(preSnap.maxSupportedRefreshRateHz.toInt())
-      logs.add("5. Profile: ${prefs.gamingProfile.label} · Target ${targetFps} FPS · ${prefs.graphicsProfile.label} GPU")
+      logs.add("5. Profile: ${prefs.gamingProfile.label} · Target ${targetFps} FPS · ${prefs.graphicsProfile.label} · ${prefs.graphicsApiMode.shortLabel}")
       delay(200L)
 
       // Step 6: Start performance monitoring
@@ -249,6 +252,7 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
         rootTweaksApplied = rootApplied,
         activeProfile = prefs.gamingProfile,
         targetFps = targetFps,
+        graphicsApiMode = prefs.graphicsApiMode,
         stepLogs = logs,
       )
 
@@ -315,6 +319,45 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
   fun selectGraphicsProfile(profile: GraphicsProfile) {
     viewModelScope.launch {
       prefsRepo.setGraphicsProfile(profile)
+    }
+  }
+
+  fun selectGraphicsApi(mode: GraphicsApiMode) {
+    viewModelScope.launch {
+      val currentSnap = _uiState.value.snapshot
+      if (mode == GraphicsApiMode.VULKAN && !currentSnap.isGraphicsApiSupported(GraphicsApiMode.VULKAN)) {
+        _uiState.update {
+          it.copy(snackbarMessage = "Vulkan is not supported by this device's GPU hardware.")
+        }
+        return@launch
+      }
+
+      prefsRepo.setGraphicsApiMode(mode)
+
+      val rootInfo = _uiState.value.rootHardware
+      if (rootInfo.isRooted) {
+        val result = rootManager.applyGraphicsApiRoot(
+          mode = mode,
+          vulkanSupported = currentSnap.gpuInfo.vulkanSupported,
+          currentBackup = _uiState.value.preferences.rootBackup,
+        )
+        result.backupState?.let { prefsRepo.saveRootBackup(it) }
+        val refreshedSnap = telemetryRepo.readSnapshot(liveFps = _uiState.value.liveFps)
+        val refreshedRoot = rootManager.readRootHardwareInfo()
+        _uiState.update {
+          it.copy(
+            snapshot = refreshedSnap,
+            rootHardware = refreshedRoot,
+            snackbarMessage = result.message,
+          )
+        }
+      } else {
+        _uiState.update {
+          it.copy(
+            snackbarMessage = "Graphics API set to ${mode.label}. Open Developer Options to adjust system Graphics Driver on non-root devices.",
+          )
+        }
+      }
     }
   }
 
@@ -450,6 +493,7 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
           isManuallyAdded = true,
           preferredFps = _uiState.value.effectiveTargetFps,
           graphicsProfile = _uiState.value.preferences.graphicsProfile.name,
+          graphicsApi = _uiState.value.preferences.graphicsApiMode.name,
           renderScalePercent = _uiState.value.preferences.renderScalePercent,
           backgroundLimitMode = _uiState.value.preferences.backgroundLimitMode.name,
         )
@@ -475,12 +519,23 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch {
       val bgMode = runCatching { BackgroundLimitMode.valueOf(profile.backgroundLimitMode) }
         .getOrDefault(BackgroundLimitMode.STANDARD)
+      val apiMode = runCatching { GraphicsApiMode.valueOf(profile.graphicsApi) }
+        .getOrDefault(_uiState.value.preferences.graphicsApiMode)
+
       telemetryRepo.sweepAppCaches()
       telemetryRepo.trimMemoryAndBackgroundApps(
         excludedPackages = _uiState.value.preferences.excludedPackages + profile.packageName,
         limitMode = bgMode,
         customLimit = _uiState.value.preferences.customBackgroundLimit,
       )
+      if (_uiState.value.rootHardware.isRooted && apiMode != GraphicsApiMode.AUTO) {
+        val gfxRes = rootManager.applyGraphicsApiRoot(
+          mode = apiMode,
+          vulkanSupported = _uiState.value.snapshot.gpuInfo.vulkanSupported,
+          currentBackup = _uiState.value.preferences.rootBackup,
+        )
+        gfxRes.backupState?.let { prefsRepo.saveRootBackup(it) }
+      }
       gameRepo.markLaunched(profile.packageName, System.currentTimeMillis())
       _uiState.update { it.copy(sessionActive = true, sessionElapsedSeconds = 0L) }
       if (_uiState.value.preferences.fpsOverlayEnabled && Settings.canDrawOverlays(getApplication())) {
@@ -510,11 +565,15 @@ class OptimizerViewModel(application: Application) : AndroidViewModel(applicatio
         profile = prefs.gamingProfile,
         requestedGovernor = selectedGovernor,
         currentBackup = prefs.rootBackup,
+        graphicsApi = prefs.graphicsApiMode,
+        vulkanSupported = _uiState.value.snapshot.gpuInfo.vulkanSupported,
       )
       result.backupState?.let { prefsRepo.saveRootBackup(it) }
       val refreshed = rootManager.readRootHardwareInfo()
+      val refreshedSnap = telemetryRepo.readSnapshot(liveFps = _uiState.value.liveFps)
       _uiState.update {
         it.copy(
+          snapshot = refreshedSnap,
           rootHardware = refreshed,
           rootBusy = false,
           snackbarMessage = result.message,

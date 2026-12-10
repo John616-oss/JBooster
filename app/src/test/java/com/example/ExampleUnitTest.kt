@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.model.DeviceSnapshot
+import com.example.model.GpuInfo
+import com.example.model.GraphicsApiMode
 import com.example.ui.components.formatBytes
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.components.formatRelativeTime
@@ -38,6 +40,23 @@ class ExampleUnitTest {
     )
     assertTrue(thermalStressed.performanceIndex < 30)
     assertFalse(thermalStressed.isFpsSupported(90))
+  }
+
+  @Test
+  fun `graphics api support allows vulkan only when hardware supports vulkan`() {
+    val vulkanCapable = DeviceSnapshot(
+      gpuInfo = GpuInfo(vulkanSupported = true, vulkanVersion = "Vulkan 1.3")
+    )
+    assertTrue(vulkanCapable.isGraphicsApiSupported(GraphicsApiMode.AUTO))
+    assertTrue(vulkanCapable.isGraphicsApiSupported(GraphicsApiMode.OPENGL_ES))
+    assertTrue(vulkanCapable.isGraphicsApiSupported(GraphicsApiMode.VULKAN))
+
+    val openGlOnly = DeviceSnapshot(
+      gpuInfo = GpuInfo(vulkanSupported = false, vulkanVersion = "Not Supported")
+    )
+    assertTrue(openGlOnly.isGraphicsApiSupported(GraphicsApiMode.AUTO))
+    assertTrue(openGlOnly.isGraphicsApiSupported(GraphicsApiMode.OPENGL_ES))
+    assertFalse(openGlOnly.isGraphicsApiSupported(GraphicsApiMode.VULKAN))
   }
 
   @Test

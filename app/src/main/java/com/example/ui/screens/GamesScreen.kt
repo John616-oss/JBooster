@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.db.GameProfileEntity
 import com.example.model.BackgroundLimitMode
+import com.example.model.GraphicsApiMode
 import com.example.model.GraphicsProfile
 import com.example.model.InstalledAppEntry
 import com.example.ui.OptimizerUiState
@@ -242,6 +243,7 @@ fun GamesScreen(
     GameProfileEditorDialog(
       profile = profile,
       maxDeviceHz = state.snapshot.maxSupportedRefreshRateHz.roundToInt(),
+      vulkanSupported = state.snapshot.gpuInfo.vulkanSupported,
       onDismiss = { editingProfile = null },
       onSave = { updated ->
         onSaveProfile(updated)
@@ -330,7 +332,10 @@ private fun GameProfileCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        val apiLabel = runCatching { GraphicsApiMode.valueOf(profile.graphicsApi).shortLabel }
+          .getOrDefault("Auto")
         ProfileBadgeChip("${profile.preferredFps} FPS")
+        ProfileBadgeChip(apiLabel)
         ProfileBadgeChip(profile.graphicsProfile)
         ProfileBadgeChip("Scale ${profile.renderScalePercent}%")
         if (profile.autoBoostOnLaunch) {
@@ -377,6 +382,7 @@ private fun ProfileBadgeChip(text: String) {
 private fun GameProfileEditorDialog(
   profile: GameProfileEntity,
   maxDeviceHz: Int,
+  vulkanSupported: Boolean,
   onDismiss: () -> Unit,
   onSave: (GameProfileEntity) -> Unit,
   onRemove: () -> Unit,
@@ -387,6 +393,11 @@ private fun GameProfileEditorDialog(
       runCatching { GraphicsProfile.valueOf(profile.graphicsProfile) }
         .getOrDefault(GraphicsProfile.PERFORMANCE)
     )
+  }
+  var gfxApi by remember {
+    val parsed = runCatching { GraphicsApiMode.valueOf(profile.graphicsApi) }
+      .getOrDefault(GraphicsApiMode.AUTO)
+    mutableStateOf(if (parsed == GraphicsApiMode.VULKAN && !vulkanSupported) GraphicsApiMode.OPENGL_ES else parsed)
   }
   var scale by remember { mutableIntStateOf(profile.renderScalePercent) }
   var autoBoost by remember { mutableStateOf(profile.autoBoostOnLaunch) }
@@ -405,6 +416,21 @@ private fun GameProfileEditorDialog(
               enabled = supported,
               onClick = { fps = candidate },
               label = { Text("$candidate") },
+            )
+          }
+        }
+
+        Text("Graphics API (OpenGL ES ↔ Vulkan)", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          GraphicsApiMode.entries.forEach { api ->
+            val supported = api != GraphicsApiMode.VULKAN || vulkanSupported
+            FilterChip(
+              selected = gfxApi == api,
+              enabled = supported,
+              onClick = { gfxApi = api },
+              label = {
+                Text(if (api == GraphicsApiMode.VULKAN && !supported) "Vulkan (N/A)" else api.shortLabel)
+              },
             )
           }
         }
@@ -445,6 +471,7 @@ private fun GameProfileEditorDialog(
             profile.copy(
               preferredFps = fps,
               graphicsProfile = gfx.name,
+              graphicsApi = gfxApi.name,
               renderScalePercent = scale,
               autoBoostOnLaunch = autoBoost,
             )

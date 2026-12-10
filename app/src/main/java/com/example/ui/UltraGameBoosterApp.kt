@@ -275,6 +275,7 @@ fun UltraGameBoosterApp(
                 onSelectTargetFps = viewModel::selectTargetFps,
                 onToggleOverlay = viewModel::setFpsOverlayEnabled,
                 onSelectGraphicsProfile = viewModel::selectGraphicsProfile,
+                onSelectGraphicsApi = viewModel::selectGraphicsApi,
                 onSelectRenderScale = viewModel::selectRenderScale,
                 onSweepShaderCache = viewModel::sweepShaderAndAppCache,
                 onTrimMemoryNow = viewModel::trimMemoryNow,

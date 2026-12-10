@@ -152,6 +152,7 @@ fun RootTurboScreen(
           SpecRow("CPU Governor", root.cpuGovernor ?: "Restricted / Unavailable")
           SpecRow("CPU Frequency", root.cpuFreqMhz?.let { "$it MHz" } ?: "Unavailable")
           SpecRow("GPU Frequency", root.gpuFreqMhz?.let { "$it MHz" } ?: "Vendor Restricted")
+          SpecRow("HWUI Renderer", root.hwuiRenderer ?: state.snapshot.gpuInfo.activeRendererLabel)
           SpecRow("I/O Scheduler", root.ioScheduler ?: "Unavailable")
           SpecRow("VM Swappiness", root.swappiness?.toString() ?: "Unavailable")
           SpecRow("Thermal Probe", root.thermalSummary)

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -58,12 +59,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.BackgroundLimitMode
 import com.example.model.GamingProfile
+import com.example.model.GraphicsApiMode
 import com.example.model.GraphicsProfile
 import com.example.model.SystemShortcut
 import com.example.ui.OptimizerUiState
 import com.example.ui.components.formatBytes
 import com.example.ui.theme.CyberAmber
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.StatusNeonOptimal
+import com.example.ui.theme.StatusThermalWarm
 import kotlin.math.roundToInt
 
 private enum class OptimizeSubTab(val label: String) {
@@ -79,6 +83,7 @@ fun OptimizeScreen(
   onSelectTargetFps: (Int, Boolean) -> Unit,
   onToggleOverlay: (Boolean) -> Unit,
   onSelectGraphicsProfile: (GraphicsProfile) -> Unit,
+  onSelectGraphicsApi: (GraphicsApiMode) -> Unit,
   onSelectRenderScale: (Int, Boolean) -> Unit,
   onSweepShaderCache: () -> Unit,
   onTrimMemoryNow: () -> Unit,
@@ -136,7 +141,9 @@ fun OptimizeScreen(
       OptimizeSubTab.GRAPHICS -> GraphicsPipelineTab(
         state = state,
         onSelectGraphicsProfile = onSelectGraphicsProfile,
+        onSelectGraphicsApi = onSelectGraphicsApi,
         onSweepShaderCache = onSweepShaderCache,
+        onOpenDeveloperOptions = { onOpenShortcut(SystemShortcut.DEVELOPER_OPTIONS) },
       )
       OptimizeSubTab.RAM_LIMIT -> RamAndBackgroundTab(
         state = state,
@@ -342,16 +349,150 @@ private fun FpsAndScaleTab(
 private fun GraphicsPipelineTab(
   state: OptimizerUiState,
   onSelectGraphicsProfile: (GraphicsProfile) -> Unit,
+  onSelectGraphicsApi: (GraphicsApiMode) -> Unit,
   onSweepShaderCache: () -> Unit,
+  onOpenDeveloperOptions: () -> Unit,
 ) {
   val gpu = state.snapshot.gpuInfo
   val selected = state.preferences.graphicsProfile
+  val selectedApi = state.preferences.graphicsApiMode
+  val isRooted = state.rootHardware.isRooted
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(18.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
+    item {
+      OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              Text("Graphics API (OpenGL ES ↔ Vulkan)", style = MaterialTheme.typography.titleLarge)
+            }
+            val badgeColor = if (gpu.vulkanSupported) StatusNeonOptimal else StatusThermalWarm
+            Surface(
+              shape = MaterialTheme.shapes.small,
+              color = badgeColor.copy(alpha = 0.14f),
+              border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.5f)),
+            ) {
+              Text(
+                text = if (gpu.vulkanSupported) "Vulkan Ready" else "No Vulkan",
+                style = MaterialTheme.typography.labelSmall,
+                color = badgeColor,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          }
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            GraphicsApiMode.entries.forEach { api ->
+              val supported = state.snapshot.isGraphicsApiSupported(api)
+              val chipLabel = when {
+                api == GraphicsApiMode.VULKAN && !supported -> "Vulkan (Unsupported)"
+                api == GraphicsApiMode.VULKAN -> "Vulkan (${gpu.vulkanVersion.removePrefix("Vulkan ").trim()})"
+                else -> api.label
+              }
+              FilterChip(
+                selected = selectedApi == api,
+                enabled = supported,
+                onClick = { onSelectGraphicsApi(api) },
+                label = { Text(chipLabel) },
+                modifier = Modifier.testTag("gfx_api_${api.name.lowercase()}"),
+              )
+            }
+          }
+
+          Text(
+            text = selectedApi.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          SpecRow("Selected Pipeline", selectedApi.label)
+          SpecRow("Active HWUI Backend", gpu.activeRendererLabel)
+
+          if (gpu.vulkanSupported) {
+            val nextMode = if (selectedApi == GraphicsApiMode.VULKAN) {
+              GraphicsApiMode.OPENGL_ES
+            } else {
+              GraphicsApiMode.VULKAN
+            }
+            FilledTonalButton(
+              onClick = { onSelectGraphicsApi(nextMode) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("quick_switch_gfx_api_button"),
+            ) {
+              Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                if (nextMode == GraphicsApiMode.VULKAN) {
+                  "Switch OpenGL ES → Vulkan"
+                } else {
+                  "Switch Vulkan → OpenGL ES"
+                }
+              )
+            }
+          }
+
+          Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = if (isRooted) {
+                  "Root Mode Active: Switching between OpenGL ES (skiagl) and Vulkan (skiavk) updates Android's HWUI backend immediately for newly launched apps."
+                } else {
+                  "Non-Root Compatibility: Android restricts system-wide driver overrides without root. Your choice is saved per profile; you can also configure per-app Graphics Driver / ANGLE inside Developer Options."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (!isRooted) {
+                OutlinedButton(
+                  onClick = onOpenDeveloperOptions,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("open_dev_graphics_driver_button"),
+                ) {
+                  Text("Open Developer Options (Graphics Driver)")
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     item {
       OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -400,6 +541,7 @@ private fun GraphicsPipelineTab(
           SpecRow("GPU Vendor", gpu.gpuVendor)
           SpecRow("OpenGL ES", gpu.glEsVersion)
           SpecRow("Vulkan Support", gpu.vulkanVersion)
+          SpecRow("Active HWUI Backend", gpu.activeRendererLabel)
           SpecRow("Hardware Acceleration", if (gpu.hardwareAccelerated) "Active" else "Software")
           SpecRow("Driver String", gpu.glVersionString.ifBlank { "Standard System Driver" })
           SpecRow("Shader & Code Cache", formatBytes(gpu.shaderCacheBytes))

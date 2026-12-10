@@ -160,6 +160,14 @@ class DeviceTelemetryRepository(private val context: Context) {
     } else {
       "Not Supported"
     }
+    val vulkanLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && vulkanSupported) {
+      pm.systemAvailableFeatures.firstOrNull {
+        it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL
+      }?.version ?: 0
+    } else {
+      -1
+    }
+    val activeHwui = readSystemProperty("debug.hwui.renderer")
 
     return GpuInfo(
       glEsVersion = "OpenGL ES $glEsVersion",
@@ -168,6 +176,8 @@ class DeviceTelemetryRepository(private val context: Context) {
       glVersionString = versionStr,
       vulkanSupported = vulkanSupported,
       vulkanVersion = vulkanVer,
+      vulkanHardwareLevel = vulkanLevel,
+      activeHwuiRenderer = activeHwui,
       hardwareAccelerated = true,
       shaderCacheBytes = codeCacheBytes,
     )
@@ -546,6 +556,14 @@ class DeviceTelemetryRepository(private val context: Context) {
   }
 
   private fun readSmallIntFile(path: String): Int? = readSmallTextFile(path)?.trim()?.toIntOrNull()
+
+  private fun readSystemProperty(key: String): String {
+    return runCatching {
+      val cls = Class.forName("android.os.SystemProperties")
+      val getMethod = cls.getMethod("get", String::class.java, String::class.java)
+      (getMethod.invoke(null, key, "") as? String)?.trim().orEmpty()
+    }.getOrDefault("")
+  }
 
   private fun calculateLocalCacheBytes(): Long {
     var total = dirSize(context.cacheDir)

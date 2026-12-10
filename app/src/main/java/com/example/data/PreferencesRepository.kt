@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.BackgroundLimitMode
 import com.example.model.BoosterPreferences
 import com.example.model.GamingProfile
+import com.example.model.GraphicsApiMode
 import com.example.model.GraphicsProfile
 import com.example.model.RootBackupState
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,7 @@ class PreferencesRepository(private val context: Context) {
     val CUSTOM_FPS = intPreferencesKey("custom_fps")
     val FPS_OVERLAY_ENABLED = booleanPreferencesKey("fps_overlay_enabled")
     val GRAPHICS_PROFILE = stringPreferencesKey("graphics_profile")
+    val GRAPHICS_API_MODE = stringPreferencesKey("graphics_api_mode")
     val RENDER_SCALE_PERCENT = intPreferencesKey("render_scale_percent")
     val CUSTOM_RENDER_SCALE = intPreferencesKey("custom_render_scale")
     val BACKGROUND_LIMIT_MODE = stringPreferencesKey("background_limit_mode")
@@ -52,6 +54,7 @@ class PreferencesRepository(private val context: Context) {
     val ROOT_ORIG_GOVERNOR = stringPreferencesKey("root_orig_governor")
     val ROOT_ORIG_SCHEDULER = stringPreferencesKey("root_orig_scheduler")
     val ROOT_ORIG_SWAPPINESS = intPreferencesKey("root_orig_swappiness")
+    val ROOT_ORIG_HWUI_RENDERER = stringPreferencesKey("root_orig_hwui_renderer")
   }
 
   val preferencesFlow: Flow<BoosterPreferences> = context.boosterDataStore.data.map { prefs ->
@@ -60,6 +63,7 @@ class PreferencesRepository(private val context: Context) {
       customFps = prefs[Keys.CUSTOM_FPS] ?: 60,
       fpsOverlayEnabled = prefs[Keys.FPS_OVERLAY_ENABLED] ?: false,
       graphicsProfile = enumOrDefault(prefs[Keys.GRAPHICS_PROFILE], GraphicsProfile.PERFORMANCE),
+      graphicsApiMode = enumOrDefault(prefs[Keys.GRAPHICS_API_MODE], GraphicsApiMode.AUTO),
       renderScalePercent = prefs[Keys.RENDER_SCALE_PERCENT] ?: 100,
       customRenderScale = prefs[Keys.CUSTOM_RENDER_SCALE] ?: 85,
       backgroundLimitMode = enumOrDefault(prefs[Keys.BACKGROUND_LIMIT_MODE], BackgroundLimitMode.STANDARD),
@@ -83,6 +87,7 @@ class PreferencesRepository(private val context: Context) {
         originalGovernor = prefs[Keys.ROOT_ORIG_GOVERNOR].orEmpty(),
         originalIoScheduler = prefs[Keys.ROOT_ORIG_SCHEDULER].orEmpty(),
         originalSwappiness = prefs[Keys.ROOT_ORIG_SWAPPINESS] ?: -1,
+        originalHwuiRenderer = prefs[Keys.ROOT_ORIG_HWUI_RENDERER].orEmpty(),
       ),
     )
   }
@@ -105,6 +110,12 @@ class PreferencesRepository(private val context: Context) {
   suspend fun setGraphicsProfile(profile: GraphicsProfile) {
     context.boosterDataStore.edit { prefs ->
       prefs[Keys.GRAPHICS_PROFILE] = profile.name
+    }
+  }
+
+  suspend fun setGraphicsApiMode(mode: GraphicsApiMode) {
+    context.boosterDataStore.edit { prefs ->
+      prefs[Keys.GRAPHICS_API_MODE] = mode.name
     }
   }
 
@@ -189,6 +200,7 @@ class PreferencesRepository(private val context: Context) {
       prefs[Keys.ROOT_ORIG_GOVERNOR] = backup.originalGovernor
       prefs[Keys.ROOT_ORIG_SCHEDULER] = backup.originalIoScheduler
       prefs[Keys.ROOT_ORIG_SWAPPINESS] = backup.originalSwappiness
+      prefs[Keys.ROOT_ORIG_HWUI_RENDERER] = backup.originalHwuiRenderer
     }
   }
 
@@ -198,12 +210,14 @@ class PreferencesRepository(private val context: Context) {
       val origGov = prefs[Keys.ROOT_ORIG_GOVERNOR]
       val origSched = prefs[Keys.ROOT_ORIG_SCHEDULER]
       val origSwap = prefs[Keys.ROOT_ORIG_SWAPPINESS]
+      val origHwui = prefs[Keys.ROOT_ORIG_HWUI_RENDERER]
       prefs.clear()
       if (keepBackup) {
         prefs[Keys.ROOT_HAS_BACKUP] = true
         if (origGov != null) prefs[Keys.ROOT_ORIG_GOVERNOR] = origGov
         if (origSched != null) prefs[Keys.ROOT_ORIG_SCHEDULER] = origSched
         if (origSwap != null) prefs[Keys.ROOT_ORIG_SWAPPINESS] = origSwap
+        if (origHwui != null) prefs[Keys.ROOT_ORIG_HWUI_RENDERER] = origHwui
       }
     }
   }

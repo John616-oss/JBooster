@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.BoostPhase
+import com.example.model.GraphicsApiMode
 import com.example.ui.OptimizerUiState
 import com.example.ui.components.NeonPerformanceGauge
 import com.example.ui.components.TelemetryTileCard
@@ -524,10 +525,16 @@ private fun LiveTelemetryGrid(
         accentColor = thermalColor,
         modifier = Modifier.weight(1f),
       )
+      val selectedApi = state.preferences.graphicsApiMode
+      val gpuPrimary = when (selectedApi) {
+        GraphicsApiMode.VULKAN -> if (snap.gpuInfo.vulkanSupported) snap.gpuInfo.vulkanVersion else snap.gpuInfo.glEsVersion
+        GraphicsApiMode.OPENGL_ES -> snap.gpuInfo.glEsVersion
+        GraphicsApiMode.AUTO -> if (snap.gpuInfo.vulkanSupported) snap.gpuInfo.vulkanVersion else snap.gpuInfo.glEsVersion
+      }
       TelemetryTileCard(
         title = "GPU Pipeline",
-        primaryValue = if (snap.gpuInfo.vulkanSupported) snap.gpuInfo.vulkanVersion else snap.gpuInfo.glEsVersion,
-        subtitle = snap.gpuInfo.gpuRenderer,
+        primaryValue = gpuPrimary,
+        subtitle = "${snap.gpuInfo.gpuRenderer} · ${selectedApi.shortLabel}",
         progress = null,
         icon = Icons.Filled.Thermostat,
         accentColor = StatusElectricActive,

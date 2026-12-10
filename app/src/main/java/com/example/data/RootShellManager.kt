@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.model.GamingProfile
+import com.example.model.GraphicsApiMode
 import com.example.model.RootBackupState
 import com.example.model.RootHardwareInfo
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,8 @@ class RootShellManager {
       }
     }
 
+    val hwuiProp = readHwuiProperty(isRooted)
+
     val schedulerNode = listOf(
       "/sys/block/sda/queue/scheduler",
       "/sys/block/mmcblk0/queue/scheduler",
@@ -92,6 +95,7 @@ class RootShellManager {
       availableGovernors = availGovRaw?.trim()?.split(Regex("\\s+"))?.filter { it.isNotBlank() } ?: emptyList(),
       cpuFreqMhz = cpuFreqKhz?.let { it / 1000 },
       gpuFreqMhz = gpuFreqMhz,
+      hwuiRenderer = hwuiProp.takeIf { it.isNotBlank() },
       ioScheduler = activeSched,
       availableIoSchedulers = availScheds,
       swappiness = swappiness,
@@ -100,14 +104,76 @@ class RootShellManager {
   }
 
   /**
+   * Switches Android's HWUI Skia renderer (`debug.hwui.renderer`) between OpenGL ES (`skiagl`),
+   * Vulkan (`skiavk`), or system default on rooted devices, verifying hardware support first.
+   */
+  suspend fun applyGraphicsApiRoot(
+    mode: GraphicsApiMode,
+    vulkanSupported: Boolean,
+    currentBackup: RootBackupState,
+  ): RootActionResult = withContext(Dispatchers.IO) {
+    if (mode == GraphicsApiMode.VULKAN && !vulkanSupported) {
+      return@withContext RootActionResult(
+        success = false,
+        message = "Vulkan is not supported by this device's GPU hardware.",
+      )
+    }
+
+    val hw = readRootHardwareInfo()
+    if (!hw.isRooted) {
+      return@withContext RootActionResult(
+        success = false,
+        message = "Root access not granted. Preference saved; use Developer Options for non-root driver settings.",
+      )
+    }
+
+    val backup = if (currentBackup.hasBackup) {
+      currentBackup
+    } else {
+      RootBackupState(
+        hasBackup = true,
+        originalGovernor = hw.cpuGovernor.orEmpty(),
+        originalIoScheduler = hw.ioScheduler.orEmpty(),
+        originalSwappiness = hw.swappiness ?: 60,
+        originalHwuiRenderer = hw.hwuiRenderer.orEmpty(),
+      )
+    }
+
+    val targetValue = when (mode) {
+      GraphicsApiMode.VULKAN -> "skiavk"
+      GraphicsApiMode.OPENGL_ES -> "skiagl"
+      GraphicsApiMode.AUTO -> sanitizeHwuiRenderer(backup.originalHwuiRenderer)
+    }
+
+    val (ok, _) = runRootCommand("setprop debug.hwui.renderer '$targetValue'")
+    if (ok) {
+      val label = if (targetValue.isEmpty()) "System Default" else "${mode.shortLabel} ($targetValue)"
+      RootActionResult(
+        success = true,
+        message = "GPU pipeline set to $label (applies to newly launched apps)",
+        backupState = backup,
+      )
+    } else {
+      RootActionResult(
+        success = false,
+        message = "Unable to write debug.hwui.renderer on this ROM.",
+        backupState = backup,
+      )
+    }
+  }
+
+  /**
    * Applies ONLY safe, compatible root tweaks (existing CPU governor from
-   * scaling_available_governors, safe page-cache drop, and conservative swappiness).
+   * scaling_available_governors, safe page-cache drop, conservative swappiness,
+   * and verified HWUI OpenGL ES/Vulkan renderer).
    * Never removes thermal limits or modifies voltage/overclock tables.
    */
   suspend fun applySafeRootTweaks(
     profile: GamingProfile,
     requestedGovernor: String?,
     currentBackup: RootBackupState,
+    graphicsApi: GraphicsApiMode? = null,
+    vulkanSupported: Boolean = false,
   ): RootActionResult = withContext(Dispatchers.IO) {
     val hw = readRootHardwareInfo()
     if (!hw.isRooted) {
@@ -125,6 +191,7 @@ class RootShellManager {
         originalGovernor = hw.cpuGovernor.orEmpty(),
         originalIoScheduler = hw.ioScheduler.orEmpty(),
         originalSwappiness = hw.swappiness ?: 60,
+        originalHwuiRenderer = hw.hwuiRenderer.orEmpty(),
       )
     }
 
@@ -160,6 +227,20 @@ class RootShellManager {
       "[ -w /proc/sys/vm/swappiness ] && echo '$targetSwappiness' > /proc/sys/vm/swappiness"
     )
     if (swapOk) appliedChanges.add("vm.swappiness -> $targetSwappiness")
+
+    // 4. Verified HWUI Graphics API switch (OpenGL ES <-> Vulkan)
+    if (graphicsApi != null && graphicsApi != GraphicsApiMode.AUTO) {
+      val allowVulkan = graphicsApi == GraphicsApiMode.VULKAN && vulkanSupported
+      val targetValue = when {
+        allowVulkan -> "skiavk"
+        graphicsApi == GraphicsApiMode.OPENGL_ES -> "skiagl"
+        else -> null
+      }
+      if (targetValue != null) {
+        val (gfxOk, _) = runRootCommand("setprop debug.hwui.renderer '$targetValue'")
+        if (gfxOk) appliedChanges.add("GPU API -> ${graphicsApi.shortLabel} ($targetValue)")
+      }
+    }
 
     if (appliedChanges.isEmpty()) {
       RootActionResult(
@@ -204,6 +285,11 @@ class RootShellManager {
       )
       if (ok) restored.add("vm.swappiness -> ${backup.originalSwappiness}")
     }
+    val origRenderer = sanitizeHwuiRenderer(backup.originalHwuiRenderer)
+    if (runRootCommand("setprop debug.hwui.renderer '$origRenderer'").first) {
+      val label = origRenderer.ifBlank { "default" }
+      restored.add("HWUI renderer -> $label")
+    }
 
     RootActionResult(
       success = restored.isNotEmpty(),
@@ -214,6 +300,24 @@ class RootShellManager {
       },
       backupState = RootBackupState(hasBackup = false),
     )
+  }
+
+  private fun sanitizeHwuiRenderer(raw: String): String {
+    return when (raw.trim().lowercase()) {
+      "skiavk", "skiagl", "vulkan", "opengl" -> raw.trim().lowercase()
+      else -> ""
+    }
+  }
+
+  private fun readHwuiProperty(isRooted: Boolean): String {
+    val direct = runCatching {
+      val cls = Class.forName("android.os.SystemProperties")
+      val getMethod = cls.getMethod("get", String::class.java, String::class.java)
+      (getMethod.invoke(null, "debug.hwui.renderer", "") as? String)?.trim().orEmpty()
+    }.getOrDefault("")
+    if (direct.isNotEmpty() || !isRooted) return direct
+    val (ok, out) = runRootCommand("getprop debug.hwui.renderer")
+    return if (ok) out.trim() else ""
   }
 
   private fun readNode(path: String, isRooted: Boolean): String? {

@@ -17,6 +17,32 @@ enum class GraphicsProfile(val label: String, val description: String) {
   ULTRA_PERFORMANCE("Ultra Performance", "Minimal pipeline overhead for competitive play"),
 }
 
+enum class GraphicsApiMode(
+  val label: String,
+  val shortLabel: String,
+  val hwuiRendererValue: String,
+  val description: String,
+) {
+  AUTO(
+    label = "Auto (System)",
+    shortLabel = "Auto",
+    hwuiRendererValue = "",
+    description = "Uses Android's default graphics backend and each game's native setting",
+  ),
+  OPENGL_ES(
+    label = "OpenGL ES",
+    shortLabel = "OpenGL ES",
+    hwuiRendererValue = "skiagl",
+    description = "Standard OpenGL ES pipeline for maximum stability and broad compatibility",
+  ),
+  VULKAN(
+    label = "Vulkan",
+    shortLabel = "Vulkan",
+    hwuiRendererValue = "skiavk",
+    description = "Low-overhead Vulkan pipeline for higher efficiency when supported by GPU",
+  ),
+}
+
 enum class BackgroundLimitMode(val label: String, val maxProcesses: Int) {
   NO_LIMIT("No Limit", Int.MAX_VALUE),
   STANDARD("Standard Limit", 6),
@@ -43,9 +69,19 @@ data class GpuInfo(
   val glVersionString: String = "",
   val vulkanSupported: Boolean = false,
   val vulkanVersion: String = "Not Supported",
+  val vulkanHardwareLevel: Int = -1,
+  val activeHwuiRenderer: String = "",
   val hardwareAccelerated: Boolean = true,
   val shaderCacheBytes: Long = 0L,
-)
+) {
+  val activeRendererLabel: String
+    get() = when (activeHwuiRenderer.lowercase()) {
+      "skiavk", "vulkan" -> "Vulkan ($activeHwuiRenderer)"
+      "skiagl", "opengl" -> "OpenGL ES ($activeHwuiRenderer)"
+      "" -> "System Default"
+      else -> activeHwuiRenderer
+    }
+}
 
 data class CpuInfo(
   val socName: String = "Unknown SoC",
@@ -82,6 +118,7 @@ data class RootHardwareInfo(
   val availableGovernors: List<String> = emptyList(),
   val cpuFreqMhz: Int? = null,
   val gpuFreqMhz: Int? = null,
+  val hwuiRenderer: String? = null,
   val ioScheduler: String? = null,
   val availableIoSchedulers: List<String> = emptyList(),
   val swappiness: Int? = null,
@@ -93,6 +130,7 @@ data class RootBackupState(
   val originalGovernor: String = "",
   val originalIoScheduler: String = "",
   val originalSwappiness: Int = -1,
+  val originalHwuiRenderer: String = "",
 )
 
 data class DeviceSnapshot(
@@ -159,6 +197,13 @@ data class DeviceSnapshot(
   fun isFpsSupported(fps: Int): Boolean {
     return fps <= maxSupportedRefreshRateHz.roundToInt() + 1
   }
+
+  fun isGraphicsApiSupported(api: GraphicsApiMode): Boolean {
+    return when (api) {
+      GraphicsApiMode.VULKAN -> gpuInfo.vulkanSupported
+      GraphicsApiMode.AUTO, GraphicsApiMode.OPENGL_ES -> true
+    }
+  }
 }
 
 data class BoostReport(
@@ -174,6 +219,7 @@ data class BoostReport(
   val rootTweaksApplied: Boolean,
   val activeProfile: GamingProfile,
   val targetFps: Int,
+  val graphicsApiMode: GraphicsApiMode = GraphicsApiMode.AUTO,
   val stepLogs: List<String>,
 )
 
@@ -196,6 +242,7 @@ data class BoosterPreferences(
   val customFps: Int = 60,
   val fpsOverlayEnabled: Boolean = false,
   val graphicsProfile: GraphicsProfile = GraphicsProfile.PERFORMANCE,
+  val graphicsApiMode: GraphicsApiMode = GraphicsApiMode.AUTO,
   val renderScalePercent: Int = 100,
   val customRenderScale: Int = 85,
   val backgroundLimitMode: BackgroundLimitMode = BackgroundLimitMode.STANDARD,
