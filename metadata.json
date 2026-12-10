@@ -1,0 +1,6 @@
+{
+  "name": "Ultra Game Booster",
+  "description": "AMOLED gaming optimizer with FPS & refresh rate control, OpenGL/Vulkan pipeline manager, RAM trim, background limiter, per-game profiles, and honest Root Turbo tweaks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

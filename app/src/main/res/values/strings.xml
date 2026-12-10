@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">Ultra Game Booster</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_games">Games</string>
+    <string name="nav_optimize">Optimize</string>
+    <string name="nav_root_turbo">Root Turbo</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Dashboard -->
+    <string name="boost_now_cta">BOOST NOW</string>
+    <string name="boost_running">OPTIMIZING…</string>
+    <string name="dashboard_subtitle">Real-time hardware telemetry &amp; smart gaming engine</string>
+    <string name="session_timer_label">Gaming Session</string>
+    <string name="start_session">Start Session</string>
+    <string name="stop_session">Stop</string>
+
+    <!-- Games -->
+    <string name="games_title">Game Library</string>
+    <string name="games_subtitle">Per-game FPS, graphics &amp; render profiles</string>
+    <string name="add_game_manually">Add App Manually</string>
+
+    <!-- Optimize Center -->
+    <string name="optimize_title">Optimization Center</string>
+    <string name="optimize_subtitle">Configure FPS, Graphics Pipeline, RAM &amp; System Tweaks</string>
+    <string name="render_scale_warning">Compatibility Notice: Render scale changes only apply when supported by the target game, Android Game Mode interventions, or graphics driver layer.</string>
+
+    <!-- Root Turbo -->
+    <string name="root_title">Root Turbo Mode</string>
+    <string name="root_subtitle">Hardware governor, frequency, I/O &amp; safe kernel tuning</string>
+    <string name="apply_root_tweaks">Apply Root Tweaks</string>
+    <string name="restore_root_defaults">Restore Default Settings</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Booster Settings</string>
+    <string name="settings_subtitle">Automation, overlay permissions, theme &amp; safety controls</string>
+    <string name="restore_all_defaults">Restore All Default Settings</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_alerts_name">Game Booster Alerts</string>
+    <string name="channel_alerts_desc">Memory cleanup, thermal, low-battery &amp; high-storage alerts</string>
+    <string name="channel_overlay_name">FPS Overlay HUD</string>
+    <string name="channel_overlay_desc">Active floating FPS performance monitor notification</string>
+</resources>
